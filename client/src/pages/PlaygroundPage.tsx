@@ -854,30 +854,32 @@ export default function PlaygroundPage() {
         continue
       }
       try {
+        const name = (file as any).webkitRelativePath || file.name
         if (kind === 'image') {
           const dataUrl = await readImageAttachment(file)
           if (imageBytes + dataUrlBytes(dataUrl) > MAX_TOTAL_IMAGE_BYTES) {
-            toast.error(t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_TOTAL_IMAGE_BYTES) }))
+            toast.error(t('playground.attachTooLarge', { name, max: formatBytes(MAX_TOTAL_IMAGE_BYTES) }))
             continue
           }
           imageBytes += dataUrlBytes(dataUrl)
-          accepted.push({ id: `${Date.now()}-${accepted.length}-${file.name}`, kind, name: file.name, dataUrl })
+          accepted.push({ id: `${Date.now()}-${accepted.length}-${name}`, kind, name, dataUrl })
         } else {
           const text = await readTextAttachment(file, textBytes)
           textBytes += file.size
-          accepted.push({ id: `${Date.now()}-${accepted.length}-${file.name}`, kind, name: file.name, text })
+          accepted.push({ id: `${Date.now()}-${accepted.length}-${name}`, kind, name, text })
         }
       } catch (err) {
         const reason = err instanceof AttachmentError ? err.reason : 'unreadable'
+        const name = (file as any).webkitRelativePath || file.name
         toast.error(reason !== 'too-large'
-          ? t('playground.attachFailed', { name: file.name })
+          ? t('playground.attachFailed', { name })
           : kind === 'text'
             ? t('playground.attachTextTooLarge', {
-                name: file.name,
+                name,
                 size: formatBytes(file.size),
                 max: formatBytes(MAX_TEXT_BYTES),
               })
-            : t('playground.attachTooLarge', { name: file.name, max: formatBytes(MAX_IMAGE_BYTES) }))
+            : t('playground.attachTooLarge', { name, max: formatBytes(MAX_IMAGE_BYTES) }))
       }
     }
     if (accepted.length > 0) setAttachments(prev => [...prev, ...accepted])
@@ -1369,6 +1371,8 @@ export default function PlaygroundPage() {
             ref={fileInputRef}
             type="file"
             multiple
+            webkitdirectory="true"
+            directory="true"
             accept={ACCEPT_ATTRIBUTE}
             className="hidden"
             onChange={e => {
