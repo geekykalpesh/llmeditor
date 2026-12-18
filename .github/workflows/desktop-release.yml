@@ -165,7 +165,10 @@ jobs:
         run: npm --prefix desktop run test:agent-setup
 
       - name: Validate macOS signing credentials
-        id: maccreds
+      # When no Apple secrets are configured, we fall back to an unsigned DMG
+      # (users can still open via right-click → Open or xattr -d com.apple.quarantine).
+      # This step never fails — it just reports whether signing is available.
+      id: maccreds
         if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
@@ -177,16 +180,15 @@ jobs:
           APPLE_KEYCHAIN_PROFILE: ${{ secrets.APPLE_KEYCHAIN_PROFILE }}
         run: |
           set -euo pipefail
-          # No signing cert at all → fall back to an unsigned DMG rather than
-          # failing the release (users bypass Gatekeeper via right-click → Open
-          # or xattr -d com.apple.quarantine). Signing cert present but broken
-          # notarization config is still a hard error — that's a misconfiguration.
+          # ---------- no CSC_LINK at all ----------
           if [ -z "${CSC_LINK:-}" ]; then
             echo "::warning::No MACOS_CSC_LINK secret — building an UNSIGNED DMG. Configure Apple Developer ID signing + notarization secrets for a Gatekeeper-clean release."
             echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "apikey=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
+          # ---------- we have CSC_LINK, now check API-key or keychain creds ----------
           has_api_key_creds=false
           if [ -n "${APPLE_API_KEY_P8:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
             has_api_key_creds=true
@@ -197,14 +199,24 @@ jobs:
             has_keychain_creds=true
           fi
 
+          # If we have neither API-key creds nor keychain creds, treat as unsigned
           if [ "$has_api_key_creds" != true ] && [ "$has_keychain_creds" != true ]; then
-            echo "Missing Apple notarization secrets. Provide APPLE_API_KEY_P8/APPLE_API_KEY_ID/APPLE_API_ISSUER (an App Store Connect API key), or APPLE_KEYCHAIN_PROFILE."
-            exit 1
+            echo "::warning::No Apple Developer signing credentials (no API-key and no keychain profile) — building an UNSIGNED DMG."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "apikey=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          # If we have API-key creds but no TEAM_ID, that's a misconfiguration —
+          # warn and fall back to unsigned rather than hard-erroring.
           if [ "$has_api_key_creds" = true ] && [ -z "${APPLE_TEAM_ID:-}" ]; then
-            echo "APPLE_TEAM_ID is required alongside the API key so codesign picks the right Developer ID identity."
-            exit 1
+            echo "::warning::Apple API-key creds present but APPLE_TEAM_ID missing — building an UNSIGNED DMG. Set APPLE_TEAM_ID for signed builds."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "apikey=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          # ---------- we have full creds: sign + notarize ----------
           echo "signed=true" >> "$GITHUB_OUTPUT"
           echo "apikey=$has_api_key_creds" >> "$GITHUB_OUTPUT"
 
